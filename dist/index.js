@@ -44,6 +44,8 @@ const axios_1 = __nccwpck_require__(8757);
 const github_service_1 = __nccwpck_require__(5629);
 const wait_helper_1 = __nccwpck_require__(7483);
 const render_service_1 = __nccwpck_require__(6484);
+// About a minute of failed status checks before giving up.
+const MAX_NETWORK_ERRORS_IN_A_ROW = 6;
 class Action {
     run() {
         var _a;
@@ -85,6 +87,7 @@ class Action {
                 if (waitDeploy) {
                     let waitStatus = true;
                     let currentDeployStatus = render_service_1.RenderDeployStatus.CREATED;
+                    let networkErrorsInARow = 0;
                     core.info('Waiting for deploy successful status.');
                     while (waitStatus) {
                         // Any status not listed here fails, including ones Render adds later.
@@ -96,7 +99,22 @@ class Action {
                             render_service_1.RenderDeployStatus.PRE_DEPLOY_IN_PROGRESS
                         ];
                         yield (0, wait_helper_1.wait)(wait_helper_1.Seconds.TEN);
-                        const status = yield renderService.verifyDeployStatus(deployId);
+                        let status;
+                        try {
+                            status = yield renderService.verifyDeployStatus(deployId);
+                        }
+                        catch (error) {
+                            // No response means the request never got an answer, such as a
+                            // reset socket; the deploy itself may still be fine.
+                            if (!(error instanceof axios_1.AxiosError) || error.response)
+                                throw error;
+                            networkErrorsInARow++;
+                            if (networkErrorsInARow >= MAX_NETWORK_ERRORS_IN_A_ROW)
+                                throw error;
+                            core.warning(`Deploy status check failed (${error.message}). Checking again.`);
+                            continue;
+                        }
+                        networkErrorsInARow = 0;
                         if (status === render_service_1.RenderDeployStatus.LIVE) {
                             if (createGithubDeployment) {
                                 yield githubService.createDeploymentStatus(deploymentId, github_service_1.DeploymentState.SUCCESS, serviceUrl);
