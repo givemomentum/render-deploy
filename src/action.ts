@@ -9,6 +9,9 @@ import {
   RenderService
 } from './render.service'
 
+// About a minute of failed status checks before giving up.
+const MAX_NETWORK_ERRORS_IN_A_ROW = 6
+
 export default class Action {
   async run(): Promise<void> {
     try {
@@ -61,6 +64,7 @@ export default class Action {
       if (waitDeploy) {
         let waitStatus = true
         let currentDeployStatus = RenderDeployStatus.CREATED
+        let networkErrorsInARow = 0
 
         core.info('Waiting for deploy successful status.')
 
@@ -75,7 +79,21 @@ export default class Action {
           ]
 
           await wait(Seconds.TEN)
-          const status = await renderService.verifyDeployStatus(deployId)
+          let status: RenderDeployStatus
+          try {
+            status = await renderService.verifyDeployStatus(deployId)
+          } catch (error) {
+            // No response means the request never got an answer, such as a
+            // reset socket; the deploy itself may still be fine.
+            if (!(error instanceof AxiosError) || error.response) throw error
+            networkErrorsInARow++
+            if (networkErrorsInARow >= MAX_NETWORK_ERRORS_IN_A_ROW) throw error
+            core.warning(
+              `Deploy status check failed (${error.message}). Checking again.`
+            )
+            continue
+          }
+          networkErrorsInARow = 0
 
           if (status === RenderDeployStatus.LIVE) {
             if (createGithubDeployment) {

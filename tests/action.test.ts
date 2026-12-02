@@ -16,7 +16,7 @@ import {
   RenderErrorResponse,
   RenderService
 } from '../src/render.service'
-import {getAxiosError} from './helpers/axios.helper'
+import {getAxiosError, getNetworkError} from './helpers/axios.helper'
 
 describe('Inputs', () => {
   test('should throw an error if the input "service_id" is missing', async () => {
@@ -337,6 +337,112 @@ describe('Deploy', () => {
       expect(coreSpy).toHaveBeenCalledWith(
         `The deploy exited with status: ${status}.`
       )
+      expect(spy).toHaveBeenCalledTimes(1)
+    })
+
+    test('should check again after a network error', async () => {
+      process.env['GITHUB_REPOSITORY'] = 'action/test'
+      process.env['GITHUB_REF'] = 'main'
+      process.env['INPUT_SERVICE_ID'] = 'my service id'
+      process.env['INPUT_API_KEY'] = 'my api key'
+      process.env['INPUT_CLEAR_CACHE'] = 'false'
+      process.env['INPUT_WAIT_DEPLOY'] = 'true'
+      process.env['INPUT_GITHUB_DEPLOYMENT'] = 'false'
+      process.env['INPUT_DEPLOY_CURRENT_WORKFLOW_COMMIT'] = 'false'
+
+      jest
+        .spyOn(RenderService.prototype, 'triggerDeploy')
+        .mockResolvedValueOnce('id')
+      const spy = jest
+        .spyOn(RenderService.prototype, 'verifyDeployStatus')
+        .mockRejectedValueOnce(getNetworkError())
+        .mockResolvedValueOnce(RenderDeployStatus.LIVE)
+      const coreSpy = jest.spyOn(core, 'setFailed')
+      const infoSpy = jest.spyOn(core, 'info')
+      const warningSpy = jest.spyOn(core, 'warning')
+
+      await new Action().run()
+
+      expect(coreSpy).not.toHaveBeenCalled()
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(warningSpy).toHaveBeenCalledWith(
+        'Deploy status check failed (read ECONNRESET). Checking again.'
+      )
+      expect(infoSpy).toHaveBeenCalledWith('The service has been deployed.')
+    })
+
+    test('should fail after 6 network errors in a row', async () => {
+      process.env['GITHUB_REPOSITORY'] = 'action/test'
+      process.env['GITHUB_REF'] = 'main'
+      process.env['INPUT_SERVICE_ID'] = 'my service id'
+      process.env['INPUT_API_KEY'] = 'my api key'
+      process.env['INPUT_CLEAR_CACHE'] = 'false'
+      process.env['INPUT_WAIT_DEPLOY'] = 'true'
+      process.env['INPUT_GITHUB_DEPLOYMENT'] = 'false'
+      process.env['INPUT_DEPLOY_CURRENT_WORKFLOW_COMMIT'] = 'false'
+
+      jest
+        .spyOn(RenderService.prototype, 'triggerDeploy')
+        .mockResolvedValueOnce('id')
+      const spy = jest
+        .spyOn(RenderService.prototype, 'verifyDeployStatus')
+        .mockRejectedValue(getNetworkError())
+      const coreSpy = jest.spyOn(core, 'setFailed')
+
+      await new Action().run()
+
+      expect(coreSpy).toHaveBeenCalledWith('read ECONNRESET')
+      expect(spy).toHaveBeenCalledTimes(6)
+    })
+
+    test('should count only network errors in a row', async () => {
+      process.env['GITHUB_REPOSITORY'] = 'action/test'
+      process.env['GITHUB_REF'] = 'main'
+      process.env['INPUT_SERVICE_ID'] = 'my service id'
+      process.env['INPUT_API_KEY'] = 'my api key'
+      process.env['INPUT_CLEAR_CACHE'] = 'false'
+      process.env['INPUT_WAIT_DEPLOY'] = 'true'
+      process.env['INPUT_GITHUB_DEPLOYMENT'] = 'false'
+      process.env['INPUT_DEPLOY_CURRENT_WORKFLOW_COMMIT'] = 'false'
+
+      jest
+        .spyOn(RenderService.prototype, 'triggerDeploy')
+        .mockResolvedValueOnce('id')
+      const spy = jest.spyOn(RenderService.prototype, 'verifyDeployStatus')
+      for (let i = 0; i < 5; i++) spy.mockRejectedValueOnce(getNetworkError())
+      spy.mockResolvedValueOnce(RenderDeployStatus.UPDATE_IN_PROGRESS)
+      for (let i = 0; i < 5; i++) spy.mockRejectedValueOnce(getNetworkError())
+      spy.mockResolvedValueOnce(RenderDeployStatus.LIVE)
+      const coreSpy = jest.spyOn(core, 'setFailed')
+
+      await new Action().run()
+
+      expect(coreSpy).not.toHaveBeenCalled()
+      expect(spy).toHaveBeenCalledTimes(12)
+    })
+
+    test('should not check again after an HTTP error response', async () => {
+      process.env['GITHUB_REPOSITORY'] = 'action/test'
+      process.env['GITHUB_REF'] = 'main'
+      process.env['INPUT_SERVICE_ID'] = 'my service id'
+      process.env['INPUT_API_KEY'] = 'my api key'
+      process.env['INPUT_CLEAR_CACHE'] = 'false'
+      process.env['INPUT_WAIT_DEPLOY'] = 'true'
+      process.env['INPUT_GITHUB_DEPLOYMENT'] = 'false'
+      process.env['INPUT_DEPLOY_CURRENT_WORKFLOW_COMMIT'] = 'false'
+
+      jest
+        .spyOn(RenderService.prototype, 'triggerDeploy')
+        .mockResolvedValueOnce('id')
+      const spy = jest
+        .spyOn(RenderService.prototype, 'verifyDeployStatus')
+        .mockRejectedValueOnce(getAxiosError(503))
+        .mockResolvedValueOnce(RenderDeployStatus.LIVE)
+      const coreSpy = jest.spyOn(core, 'setFailed')
+
+      await new Action().run()
+
+      expect(coreSpy).toHaveBeenCalledWith(RenderErrorResponse[503])
       expect(spy).toHaveBeenCalledTimes(1)
     })
   })

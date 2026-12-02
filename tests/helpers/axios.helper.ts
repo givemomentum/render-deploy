@@ -11,3 +11,8 @@ export function getAxiosError(status: number): AxiosError<{}, unknown> {
     }
   })
 }
+
+/** An error with no HTTP response, as axios raises when a socket resets. */
+export function getNetworkError(): AxiosError<{}, unknown> {
+  return new AxiosError('read ECONNRESET', 'ECONNRESET')
+}
