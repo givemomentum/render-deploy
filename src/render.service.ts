@@ -1,7 +1,5 @@
 import axios, {AxiosInstance} from 'axios'
 
-import {EnvVarResponse, mergeEnvVars} from './helpers/env.helper'
-
 export class RenderService {
   private client: AxiosInstance
 
@@ -60,13 +58,11 @@ export class RenderService {
   }
 
   async setEnvVar(envVar: Record<string, string>): Promise<void> {
-    // Fetch and include all existing env vars, or they will be overwritten.
-    const response = await this.client.get('/env-vars', {
-      params: {limit: 100}
-    })
-    const existingEnvVars: EnvVarResponse[] = response.data
-    const mergedVars = mergeEnvVars(existingEnvVars, envVar)
-    await this.client.put('/env-vars', mergedVars)
+    // One request per key leaves every other variable untouched, so a
+    // concurrent change to the service's variables is never overwritten.
+    for (const [key, value] of Object.entries(envVar)) {
+      await this.client.put(`/env-vars/${key}`, {value})
+    }
   }
 
   /**
